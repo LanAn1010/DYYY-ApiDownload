@@ -1,0 +1,46 @@
+name: build dylib
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare Theos
+        uses: huami1314/theos-action@main
+
+      - name: Setup GNU Make
+        run: echo "$(brew --prefix)/opt/make/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Build
+        run: |
+          make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1 -j$(sysctl -n hw.ncpu)
+          DYLIB=$(find .theos -name 'DYYYApiDownload.dylib' | head -1)
+          echo "found: $DYLIB"
+          cp "$DYLIB" DYYYApiDownload.dylib
+          file DYYYApiDownload.dylib
+          ls -l DYYYApiDownload.dylib
+          md5 DYYYApiDownload.dylib
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DYYYApiDownload
+          path: DYYYApiDownload.dylib
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          gh release create "$TAG" DYYYApiDownload.dylib \
+            --title "DYYYApiDownload $TAG" \
+            --notes "抖音长按接口解析下载（提取自 huami1314/DYYY 3.0）。注入抖音后长按视频可用，接口在长按面板「解析接口设置」里改，默认原画接口。"
