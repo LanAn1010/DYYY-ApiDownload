@@ -1,0 +1,8 @@
+Package: com.lanan.dyyyapidownload
+Name: DYYYApiDownload
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Douyin long-press API parse download, extracted from huami1314/DYYY 3.0
+Maintainer: LanAn1010
+Author: LanAn1010 (based on huami1314/DYYY, MIT)
+Section: Tweaks
