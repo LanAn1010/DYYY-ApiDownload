@@ -99,49 +99,80 @@ static UIViewController *DYYYTopVC(void) {
 }
 - (instancetype)init {
     UIWindow *win = [DYYYHUD keyWin];
-    CGFloat cardW = MIN(win.bounds.size.width * 0.62, 320);
-    CGFloat top = win.safeAreaInsets.top + 56;
-    if ((self = [super initWithFrame:CGRectMake((win.bounds.size.width - cardW) / 2, top, cardW, 136)])) {
-        self.backgroundColor = [UIColor colorWithRed:0.15 green:0.15 blue:0.16 alpha:0.94];
-        self.layer.cornerRadius = 28;
+    // 尺寸严格照抄 DYKiller DKPromptView：宽 desired=208（文字宽+32，最大288），圆角21，
+    // 图标井27x27 圆角13.5，glyph 13pt semibold，标题13 semibold 行高18，副标题11 行高15，
+    // 上内边距12 下11 间距5，进度条宽 min(128,文字宽) 高3 圆角1.5，距顶为窗口高16.5%
+    CGFloat cardW = 208;
+    CGFloat top = round(win.bounds.size.height * 0.165);
+    if ((self = [super initWithFrame:CGRectMake(round((win.bounds.size.width - cardW) / 2), top, cardW, 96)])) {
+        self.backgroundColor = [UIColor colorWithRed:0.13 green:0.13 blue:0.14 alpha:0.96];
+        self.layer.cornerRadius = 21;
         self.layer.shadowColor = UIColor.blackColor.CGColor;
-        self.layer.shadowOpacity = 0.25;
-        self.layer.shadowRadius = 18;
-        self.layer.shadowOffset = CGSizeMake(0, 6);
-        _iconBg = [[UIView alloc] initWithFrame:CGRectMake((cardW - 46) / 2, 16, 46, 46)];
-        _iconBg.layer.cornerRadius = 23;
+        self.layer.shadowOpacity = 0.34;
+        self.layer.shadowRadius = 14;
+        self.layer.shadowOffset = CGSizeMake(0, 12);
+        _iconBg = [[UIView alloc] initWithFrame:CGRectMake(round((cardW - 27) / 2), 12, 27, 27)];
+        _iconBg.layer.cornerRadius = 13.5;
         [self addSubview:_iconBg];
-        _iconView = [[UIImageView alloc] initWithFrame:CGRectMake(11, 11, 24, 24)];
-        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+        _iconView = [[UIImageView alloc] initWithFrame:_iconBg.bounds];
+        _iconView.contentMode = UIViewContentModeCenter;
         [_iconBg addSubview:_iconView];
-        _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 68, cardW - 32, 24)];
-        _titleLabel.textColor = UIColor.whiteColor;
-        _titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 44, cardW - 32, 18)];
+        _titleLabel.textColor = [UIColor colorWithWhite:1 alpha:0.94];
+        _titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
         _titleLabel.textAlignment = NSTextAlignmentCenter;
         [self addSubview:_titleLabel];
-        _subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 92, cardW - 32, 18)];
-        _subtitleLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1];
-        _subtitleLabel.font = [UIFont systemFontOfSize:13];
+        _subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 62, cardW - 32, 15)];
+        _subtitleLabel.textColor = [UIColor colorWithWhite:1 alpha:0.56];
+        _subtitleLabel.font = [UIFont systemFontOfSize:11];
         _subtitleLabel.textAlignment = NSTextAlignmentCenter;
         [self addSubview:_subtitleLabel];
-        _track = [[UIView alloc] initWithFrame:CGRectMake(28, 118, cardW - 56, 5)];
-        _track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
-        _track.layer.cornerRadius = 2.5;
+        CGFloat trackW = MIN(128, cardW - 32);
+        _track = [[UIView alloc] initWithFrame:CGRectMake(round((cardW - trackW) / 2), 82, trackW, 3)];
+        _track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
+        _track.layer.cornerRadius = 1.5;
         _track.clipsToBounds = YES;
         [self addSubview:_track];
-        _fill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 5)];
-        _fill.backgroundColor = [UIColor colorWithRed:0.1 green:0.55 blue:1 alpha:1];
-        _fill.layer.cornerRadius = 2.5;
+        _fill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 3)];
+        _fill.backgroundColor = [UIColor colorWithRed:0x0A/255.0 green:0x84/255.0 blue:0xFF/255.0 alpha:1];
+        _fill.layer.cornerRadius = 1.5;
         [_track addSubview:_fill];
         [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
     }
     return self;
 }
+- (void)relayoutForTitle:(NSString *)title subtitle:(NSString *)subtitle hasTrack:(BOOL)hasTrack {
+    UIWindow *win = [DYYYHUD keyWin];
+    CGFloat desired = 208;
+    UIFont *tf = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    UIFont *sf = [UIFont systemFontOfSize:11];
+    if (title.length) desired = MAX(desired, ceil([title sizeWithAttributes:@{NSFontAttributeName: tf}].width) + 32);
+    if (subtitle.length) desired = MAX(desired, ceil([subtitle sizeWithAttributes:@{NSFontAttributeName: sf}].width) + 32);
+    CGFloat avail = MAX(1, win.bounds.size.width - win.safeAreaInsets.left - win.safeAreaInsets.right - 56);
+    CGFloat cardW = MIN(avail, MIN(288, desired));
+    CGFloat y = 12 + 27 + 5;
+    _iconBg.frame = CGRectMake(round((cardW - 27) / 2), 12, 27, 27);
+    _titleLabel.frame = CGRectMake(16, y, cardW - 32, 18); y += 18;
+    _subtitleLabel.hidden = subtitle.length == 0;
+    if (subtitle.length) { _subtitleLabel.frame = CGRectMake(16, y, cardW - 32, 15); y += 15; }
+    _track.hidden = !hasTrack;
+    if (hasTrack) {
+        y += 5;
+        CGFloat trackW = MIN(128, cardW - 32);
+        CGFloat frac = _track.bounds.size.width > 0 ? _fill.frame.size.width / _track.bounds.size.width : 0;
+        _track.frame = CGRectMake(round((cardW - trackW) / 2), y, trackW, 3);
+        CGRect fr = _fill.frame; fr.size.width = trackW * frac; _fill.frame = fr;
+        y += 3;
+    }
+    CGFloat h = y + 11;
+    CGFloat top = round(win.bounds.size.height * 0.165);
+    self.frame = CGRectMake(round((win.bounds.size.width - cardW) / 2), top, cardW, h);
+}
 - (void)tapped { if (!self.finished && self.cancelBlock) self.cancelBlock(); }
 - (void)setIcon:(NSString *)name color:(UIColor *)color {
-    _iconBg.backgroundColor = [color colorWithAlphaComponent:0.18];
+    _iconBg.backgroundColor = [color colorWithAlphaComponent:0.22];
     _iconView.image = [UIImage systemImageNamed:name
-        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold]];
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]];
     _iconView.tintColor = color;
 }
 - (void)present {
@@ -164,9 +195,10 @@ static UIViewController *DYYYTopVC(void) {
     dispatch_block_t make = ^{
       hud = [[DYYYHUD alloc] init];
       hud.cancelBlock = cancel;
-      [hud setIcon:@"arrow.down" color:[UIColor colorWithRed:0.25 green:0.65 blue:1 alpha:1]];
+      [hud setIcon:@"arrow.down.to.line" color:[UIColor colorWithRed:0x62/255.0 green:0xB5/255.0 blue:0xFF/255.0 alpha:1]];
       hud->_titleLabel.text = title;
       hud->_subtitleLabel.text = @"点击取消";
+      [hud relayoutForTitle:title subtitle:@"点击取消" hasTrack:YES];
       [hud present];
     };
     if (NSThread.isMainThread) make(); else dispatch_sync(dispatch_get_main_queue(), make);
@@ -192,9 +224,7 @@ static UIViewController *DYYYTopVC(void) {
       [self setIcon:icon color:color];
       self->_titleLabel.text = title;
       self->_subtitleLabel.text = nil;
-      self->_track.hidden = YES;
-      CGRect f = self.frame; f.size.height = 112;
-      [UIView animateWithDuration:0.25 animations:^{ self.frame = f; }];
+      [UIView animateWithDuration:0.25 animations:^{ [self relayoutForTitle:title subtitle:nil hasTrack:NO]; }];
       if (!self.superview) [self present];
       [self autoDismiss];
     });
@@ -204,16 +234,16 @@ static UIViewController *DYYYTopVC(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
     });
-    [self finishWithIcon:@"checkmark" color:[UIColor colorWithRed:0.2 green:0.85 blue:0.4 alpha:1] title:title];
+    [self finishWithIcon:@"checkmark" color:[UIColor colorWithRed:0x63/255.0 green:0xE5/255.0 blue:0x8B/255.0 alpha:1] title:title];
 }
 - (void)finishFailure:(NSString *)title {
     dispatch_async(dispatch_get_main_queue(), ^{
       [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeError];
     });
-    [self finishWithIcon:@"exclamationmark" color:[UIColor colorWithRed:1 green:0.45 blue:0.3 alpha:1] title:title];
+    [self finishWithIcon:@"exclamationmark" color:[UIColor colorWithRed:0xFF/255.0 green:0x8A/255.0 blue:0x83/255.0 alpha:1] title:title];
 }
 - (void)finishCancelled {
-    [self finishWithIcon:@"xmark" color:[UIColor colorWithWhite:0.7 alpha:1] title:@"已取消"];
+    [self finishWithIcon:@"xmark" color:[UIColor colorWithRed:0xB8/255.0 green:0xB9/255.0 blue:0xC1/255.0 alpha:1] title:@"已取消"];
 }
 - (void)dismissSilently {
     dispatch_async(dispatch_get_main_queue(), ^{
