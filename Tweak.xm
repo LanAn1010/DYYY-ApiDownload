@@ -66,66 +66,279 @@ static UIViewController *DYYYTopVC(void) {
     return vc;
 }
 
-static void DYYYToast(NSString *msg) {
+// 顶部卡片提示样式参考 HierarchThurs/DYKiller 的 DKMediaSaveHUD/DKPrompt（MIT，见 LICENSE）
+@interface DYYYHUD : UIView
+@property(nonatomic, copy) dispatch_block_t cancelBlock;
+@property(nonatomic, assign) BOOL finished;
+@property(nonatomic, assign) BOOL suppressResult;
++ (instancetype)showProgress:(NSString *)title cancel:(dispatch_block_t)cancel;
++ (void)showResultSuccess:(NSString *)title;
++ (void)showResultFailure:(NSString *)title;
+- (void)updateTitle:(NSString *)title fraction:(double)fraction;
+- (void)finishSuccess:(NSString *)title;
+- (void)finishFailure:(NSString *)title;
+- (void)finishCancelled;
+- (void)dismissSilently;
+@end
+
+@implementation DYYYHUD {
+    UIView *_iconBg;
+    UIImageView *_iconView;
+    UILabel *_titleLabel;
+    UILabel *_subtitleLabel;
+    UIView *_track;
+    UIView *_fill;
+}
++ (UIWindow *)keyWin {
+    for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (scene.activationState == UISceneActivationStateForegroundActive) {
+            for (UIWindow *w in scene.windows) if (w.isKeyWindow) return w;
+        }
+    }
+    return UIApplication.sharedApplication.windows.firstObject;
+}
+- (instancetype)init {
+    UIWindow *win = [DYYYHUD keyWin];
+    CGFloat cardW = MIN(win.bounds.size.width * 0.62, 320);
+    CGFloat top = win.safeAreaInsets.top + 56;
+    if ((self = [super initWithFrame:CGRectMake((win.bounds.size.width - cardW) / 2, top, cardW, 136)])) {
+        self.backgroundColor = [UIColor colorWithRed:0.15 green:0.15 blue:0.16 alpha:0.94];
+        self.layer.cornerRadius = 28;
+        self.layer.shadowColor = UIColor.blackColor.CGColor;
+        self.layer.shadowOpacity = 0.25;
+        self.layer.shadowRadius = 18;
+        self.layer.shadowOffset = CGSizeMake(0, 6);
+        _iconBg = [[UIView alloc] initWithFrame:CGRectMake((cardW - 46) / 2, 16, 46, 46)];
+        _iconBg.layer.cornerRadius = 23;
+        [self addSubview:_iconBg];
+        _iconView = [[UIImageView alloc] initWithFrame:CGRectMake(11, 11, 24, 24)];
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+        [_iconBg addSubview:_iconView];
+        _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 68, cardW - 32, 24)];
+        _titleLabel.textColor = UIColor.whiteColor;
+        _titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        _titleLabel.textAlignment = NSTextAlignmentCenter;
+        [self addSubview:_titleLabel];
+        _subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 92, cardW - 32, 18)];
+        _subtitleLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1];
+        _subtitleLabel.font = [UIFont systemFontOfSize:13];
+        _subtitleLabel.textAlignment = NSTextAlignmentCenter;
+        [self addSubview:_subtitleLabel];
+        _track = [[UIView alloc] initWithFrame:CGRectMake(28, 118, cardW - 56, 5)];
+        _track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
+        _track.layer.cornerRadius = 2.5;
+        _track.clipsToBounds = YES;
+        [self addSubview:_track];
+        _fill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 5)];
+        _fill.backgroundColor = [UIColor colorWithRed:0.1 green:0.55 blue:1 alpha:1];
+        _fill.layer.cornerRadius = 2.5;
+        [_track addSubview:_fill];
+        [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
+    }
+    return self;
+}
+- (void)tapped { if (!self.finished && self.cancelBlock) self.cancelBlock(); }
+- (void)setIcon:(NSString *)name color:(UIColor *)color {
+    _iconBg.backgroundColor = [color colorWithAlphaComponent:0.18];
+    _iconView.image = [UIImage systemImageNamed:name
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold]];
+    _iconView.tintColor = color;
+}
+- (void)present {
+    UIWindow *win = [DYYYHUD keyWin];
+    if (!win) return;
+    self.alpha = 0;
+    self.transform = CGAffineTransformMakeTranslation(0, -16);
+    [win addSubview:self];
+    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0.4 options:0
+        animations:^{ self.alpha = 1; self.transform = CGAffineTransformIdentity; } completion:nil];
+}
+- (void)autoDismiss {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [UIView animateWithDuration:0.3 animations:^{ self.alpha = 0; self.transform = CGAffineTransformMakeTranslation(0, -12); }
+          completion:^(BOOL f) { [self removeFromSuperview]; }];
+    });
+}
++ (instancetype)showProgress:(NSString *)title cancel:(dispatch_block_t)cancel {
+    __block DYYYHUD *hud = nil;
+    dispatch_block_t make = ^{
+      hud = [[DYYYHUD alloc] init];
+      hud.cancelBlock = cancel;
+      [hud setIcon:@"arrow.down" color:[UIColor colorWithRed:0.25 green:0.65 blue:1 alpha:1]];
+      hud->_titleLabel.text = title;
+      hud->_subtitleLabel.text = @"点击取消";
+      [hud present];
+    };
+    if (NSThread.isMainThread) make(); else dispatch_sync(dispatch_get_main_queue(), make);
+    return hud;
+}
+- (void)updateTitle:(NSString *)title fraction:(double)fraction {
     dispatch_async(dispatch_get_main_queue(), ^{
-      UIWindow *win = UIApplication.sharedApplication.windows.firstObject;
-      if (!win) return;
-      UILabel *label = [[UILabel alloc] init];
-      label.text = msg;
-      label.textColor = UIColor.whiteColor;
-      label.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.75];
-      label.font = [UIFont systemFontOfSize:14];
-      label.textAlignment = NSTextAlignmentCenter;
-      label.numberOfLines = 0;
-      label.layer.cornerRadius = 10;
-      label.clipsToBounds = YES;
-      CGFloat w = MIN(win.bounds.size.width - 60, 340);
-      CGSize size = [msg boundingRectWithSize:CGSizeMake(w - 24, 200)
-                                      options:NSStringDrawingUsesLineFragmentOrigin
-                                   attributes:@{NSFontAttributeName : label.font}
-                                      context:nil].size;
-      label.frame = CGRectMake((win.bounds.size.width - w) / 2, win.bounds.size.height * 0.72, w, size.height + 24);
-      [win addSubview:label];
-      [UIView animateWithDuration:0.3 delay:2.2 options:UIViewAnimationOptionCurveEaseOut animations:^{ label.alpha = 0; } completion:^(BOOL f) { [label removeFromSuperview]; }];
+      if (self.finished) return;
+      if (title) self->_titleLabel.text = title;
+      double f = MAX(0.02, MIN(1.0, fraction));
+      [UIView animateWithDuration:0.2 animations:^{
+        CGRect r = self->_fill.frame;
+        r.size.width = self->_track.bounds.size.width * f;
+        self->_fill.frame = r;
+      }];
+    });
+}
+- (void)finishWithIcon:(NSString *)icon color:(UIColor *)color title:(NSString *)title {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self.finished) return;
+      self.finished = YES;
+      self.cancelBlock = nil;
+      [self setIcon:icon color:color];
+      self->_titleLabel.text = title;
+      self->_subtitleLabel.text = nil;
+      self->_track.hidden = YES;
+      CGRect f = self.frame; f.size.height = 112;
+      [UIView animateWithDuration:0.25 animations:^{ self.frame = f; }];
+      if (!self.superview) [self present];
+      [self autoDismiss];
+    });
+}
+- (void)finishSuccess:(NSString *)title {
+    if (self.suppressResult) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
+    });
+    [self finishWithIcon:@"checkmark" color:[UIColor colorWithRed:0.2 green:0.85 blue:0.4 alpha:1] title:title];
+}
+- (void)finishFailure:(NSString *)title {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeError];
+    });
+    [self finishWithIcon:@"exclamationmark" color:[UIColor colorWithRed:1 green:0.45 blue:0.3 alpha:1] title:title];
+}
+- (void)finishCancelled {
+    [self finishWithIcon:@"xmark" color:[UIColor colorWithWhite:0.7 alpha:1] title:@"已取消"];
+}
+- (void)dismissSilently {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      self.finished = YES;
+      [self removeFromSuperview];
+    });
+}
++ (void)showResultSuccess:(NSString *)title {
+    DYYYHUD *hud = [[DYYYHUD alloc] init];
+    dispatch_async(dispatch_get_main_queue(), ^{ [hud present]; [hud finishSuccess:title]; });
+}
++ (void)showResultFailure:(NSString *)title {
+    DYYYHUD *hud = [[DYYYHUD alloc] init];
+    dispatch_async(dispatch_get_main_queue(), ^{ [hud present]; [hud finishFailure:title]; });
+}
+@end
+
+@interface DYYYDownloader : NSObject <NSURLSessionDownloadDelegate>
+@property(nonatomic, strong) NSURLSession *session;
+@property(nonatomic, strong) NSURLSessionDownloadTask *task;
+@property(nonatomic, strong) DYYYHUD *hud;
+@property(nonatomic, strong) NSURL *url;
+@property(nonatomic, assign) BOOL isVideo;
+@property(nonatomic, copy) NSString *title;
+@property(nonatomic, copy) void (^completion)(BOOL success);
+@end
+
+static NSMutableSet *DYYYActiveDownloaders(void) {
+    static NSMutableSet *set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ set = [NSMutableSet set]; });
+    return set;
+}
+
+@implementation DYYYDownloader
+- (void)start {
+    [DYYYActiveDownloaders() addObject:self];
+    __weak typeof(self) weak = self;
+    self.hud.cancelBlock = ^{ [weak.task cancel]; };
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
+    self.session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:nil];
+    self.task = [self.session downloadTaskWithURL:self.url];
+    [self.task resume];
+}
+- (void)done:(BOOL)success {
+    [self.session finishTasksAndInvalidate];
+    if (self.completion) self.completion(success);
+    [DYYYActiveDownloaders() removeObject:self];
+}
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
+    didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)total
+    totalBytesExpectedToWrite:(int64_t)expected {
+    double f = expected > 0 ? (double)total / (double)expected : 0.05;
+    [self.hud updateTitle:self.title fraction:f];
+}
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
+    didFinishDownloadingToURL:(NSURL *)location {
+    NSString *ext = self.isVideo ? @"mp4" : (self.url.pathExtension.length ? self.url.pathExtension : @"jpg");
+    NSURL *dest = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"dyyy_%@.%@", NSUUID.UUID.UUIDString, ext]]];
+    [[NSFileManager defaultManager] moveItemAtURL:location toURL:dest error:nil];
+    BOOL isVideo = self.isVideo;
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
+      if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
+          [self.hud finishFailure:@"没有相册权限"];
+          [self done:NO];
+          return;
+      }
+      [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+        if (isVideo) [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:dest];
+        else [PHAssetChangeRequest creationRequestForAssetFromImageAtFileURL:dest];
+      } completionHandler:^(BOOL success, NSError *err) {
+        if (success) [self.hud finishSuccess:@"已保存到相册"];
+        else [self.hud finishFailure:@"保存失败"];
+        [self done:success];
+      }];
+    }];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    if (!error) return;
+    if (error.code == NSURLErrorCancelled) [self.hud finishCancelled];
+    else [self.hud finishFailure:@"下载失败"];
+    [self done:NO];
+}
+@end
+
+static void DYYYSaveToPhotos(NSURL *url, BOOL isVideo, DYYYHUD *hud, NSString *title, void (^completion)(BOOL)) {
+    if (!hud) hud = [DYYYHUD showProgress:@"正在保存" cancel:nil];
+    [hud updateTitle:title ?: @"正在保存" fraction:0.02];
+    DYYYDownloader *dl = [[DYYYDownloader alloc] init];
+    dl.hud = hud;
+    dl.url = url;
+    dl.isVideo = isVideo;
+    dl.title = title ?: @"正在保存";
+    dl.completion = completion;
+    [dl start];
+}
+
+static void DYYYSaveImages(NSArray<NSString *> *urls, NSUInteger idx, DYYYHUD *hud) {
+    if (idx >= urls.count) return;
+    NSString *title = urls.count > 1
+        ? [NSString stringWithFormat:@"正在保存 %lu/%lu", (unsigned long)idx + 1, (unsigned long)urls.count]
+        : @"正在保存";
+    hud.suppressResult = (idx + 1 < urls.count);
+    DYYYSaveToPhotos([NSURL URLWithString:urls[idx]], NO, hud, title, ^(BOOL success) {
+      if (success && idx + 1 < urls.count) DYYYSaveImages(urls, idx + 1, hud);
     });
 }
 
-static void DYYYSaveToPhotos(NSURL *url, BOOL isVideo) {
-    DYYYToast(isVideo ? @"正在下载视频…" : @"正在下载图片…");
-    NSURLSessionDownloadTask *task = [[NSURLSession sharedSession] downloadTaskWithURL:url
-        completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
-          if (error || !location) { DYYYToast([NSString stringWithFormat:@"下载失败: %@", error.localizedDescription ?: @"未知错误"]); return; }
-          NSString *ext = isVideo ? @"mp4" : (url.pathExtension.length ? url.pathExtension : @"jpg");
-          NSURL *dest = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"dyyy_%@.%@", NSUUID.UUID.UUIDString, ext]]];
-          [[NSFileManager defaultManager] moveItemAtURL:location toURL:dest error:nil];
-          [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
-            if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) { DYYYToast(@"没有相册权限"); return; }
-            [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
-              if (isVideo) [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:dest];
-              else [PHAssetChangeRequest creationRequestForAssetFromImageAtFileURL:dest];
-            } completionHandler:^(BOOL success, NSError *err) {
-              DYYYToast(success ? @"已保存到相册" : [NSString stringWithFormat:@"保存失败: %@", err.localizedDescription ?: @"未知错误"]);
-            }];
-          }];
-        }];
-    [task resume];
-}
-
-static void DYYYHandleData(NSDictionary *data) {
+static void DYYYHandleData(NSDictionary *data, DYYYHUD *hud) {
     // 字段处理同 huami DYYYManager handleVideoData:
     NSArray *videoList = data[@"video_list"];
     if ([videoList isKindOfClass:NSArray.class] && videoList.count > 0) {
         NSMutableArray *opts = [NSMutableArray array];
         for (NSDictionary *v in videoList) if ([v isKindOfClass:NSDictionary.class] && [v[@"url"] length]) [opts addObject:v];
-        if (opts.count == 1) { DYYYSaveToPhotos([NSURL URLWithString:opts[0][@"url"]], YES); return; }
+        if (opts.count == 1) { DYYYSaveToPhotos([NSURL URLWithString:opts[0][@"url"]], YES, hud, @"正在保存", nil); return; }
         if (opts.count > 1) {
+            [hud dismissSilently];
             dispatch_async(dispatch_get_main_queue(), ^{
               UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择清晰度" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
               for (NSDictionary *v in opts) {
                   NSString *title = [v[@"level"] length] ? v[@"level"] : @"下载视频";
                   NSString *u = v[@"url"];
                   [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                    DYYYSaveToPhotos([NSURL URLWithString:u], YES);
+                    DYYYSaveToPhotos([NSURL URLWithString:u], YES, nil, @"正在保存", nil);
                   }]];
               }
               [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -144,38 +357,46 @@ static void DYYYHandleData(NSDictionary *data) {
         if ([first isKindOfClass:NSString.class]) videoURL = first;
         else if ([first isKindOfClass:NSDictionary.class]) videoURL = first[@"url"];
     }
-    if (videoURL.length) { DYYYSaveToPhotos([NSURL URLWithString:videoURL], YES); return; }
+    if (videoURL.length) { DYYYSaveToPhotos([NSURL URLWithString:videoURL], YES, hud, @"正在保存", nil); return; }
     NSMutableArray *images = [NSMutableArray array];
     if ([data[@"images"] isKindOfClass:NSArray.class]) [images addObjectsFromArray:data[@"images"]];
     if ([data[@"img"] isKindOfClass:NSArray.class]) [images addObjectsFromArray:data[@"img"]];
-    BOOL any = NO;
+    NSMutableArray<NSString *> *urls = [NSMutableArray array];
     for (id img in images) {
         NSString *u = [img isKindOfClass:NSString.class] ? img : ([img isKindOfClass:NSDictionary.class] ? img[@"url"] : nil);
-        if (u.length) { DYYYSaveToPhotos([NSURL URLWithString:u], NO); any = YES; }
+        if (u.length) [urls addObject:u];
     }
-    if (!any) DYYYToast(@"没有找到可下载的资源");
+    if (urls.count == 0) { [hud finishFailure:@"没有可下载的资源"]; return; }
+    DYYYSaveImages(urls, 0, hud);
 }
 
 static void DYYYParseAndDownload(NSString *shareLink) {
-    if (shareLink.length == 0) { DYYYToast(@"无法获取分享链接"); return; }
+    if (shareLink.length == 0) { [DYYYHUD showResultFailure:@"无法获取分享链接"]; return; }
     NSString *api = DYYYApiURL();
     NSString *full = [api stringByAppendingString:[shareLink stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet]];
     NSURL *url = [NSURL URLWithString:full];
-    if (!url) { DYYYToast(@"接口地址无效"); return; }
-    DYYYToast(@"正在解析…");
-    [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
+    if (!url) { [DYYYHUD showResultFailure:@"接口地址无效"]; return; }
+    __block NSURLSessionDataTask *task = nil;
+    DYYYHUD *hud = [DYYYHUD showProgress:@"正在解析" cancel:^{ [task cancel]; }];
+    [hud updateTitle:@"正在解析" fraction:0.05];
+    task = [[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (error) { DYYYToast([NSString stringWithFormat:@"接口请求失败: %@", error.localizedDescription]); return; }
+        if (error) {
+            if (error.code == NSURLErrorCancelled) [hud finishCancelled];
+            else [hud finishFailure:@"接口请求失败"];
+            return;
+        }
         NSError *je;
         NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&je];
-        if (je || ![json isKindOfClass:NSDictionary.class]) { DYYYToast(@"解析接口返回数据失败"); return; }
+        if (je || ![json isKindOfClass:NSDictionary.class]) { [hud finishFailure:@"解析返回数据失败"]; return; }
         NSInteger code = [json[@"code"] integerValue];
-        if (code != 0 && code != 200) { DYYYToast([NSString stringWithFormat:@"接口返回错误: %@", json[@"msg"] ?: @"未知错误"]); return; }
+        if (code != 0 && code != 200) { [hud finishFailure:@"接口返回错误"]; return; }
         NSDictionary *d = json[@"data"];
-        if (![d isKindOfClass:NSDictionary.class]) { DYYYToast(@"接口返回数据为空"); return; }
-        DYYYHandleData(d);
+        if (![d isKindOfClass:NSDictionary.class]) { [hud finishFailure:@"接口返回数据为空"]; return; }
+        DYYYHandleData(d, hud);
       });
-    }] resume];
+    }];
+    [task resume];
 }
 
 static void DYYYShowApiSettings(void) {
@@ -194,14 +415,14 @@ static void DYYYShowApiSettings(void) {
       [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
       [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:kApiKey];
-        DYYYToast(@"已恢复默认接口");
+        [DYYYHUD showResultSuccess:@"已恢复默认接口"];
       }]];
       [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (text.length == 0) [[NSUserDefaults standardUserDefaults] removeObjectForKey:kApiKey];
         else [[NSUserDefaults standardUserDefaults] setObject:text forKey:kApiKey];
         [[NSUserDefaults standardUserDefaults] synchronize];
-        DYYYToast(@"接口已保存");
+        [DYYYHUD showResultSuccess:@"接口已保存"];
       }]];
       [DYYYTopVC() presentViewController:alert animated:YES completion:nil];
     });
