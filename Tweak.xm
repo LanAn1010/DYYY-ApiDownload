@@ -169,6 +169,25 @@ static UIViewController *DYYYTopVC(void) {
     self.frame = CGRectMake(round((win.bounds.size.width - cardW) / 2), top, cardW, h);
 }
 - (void)tapped { if (!self.finished && self.cancelBlock) self.cancelBlock(); }
+// 不确定进度：照 DYKiller DKPromptView，fill 宽为 track 的 32%，1 秒从 -fillW 滑到 trackW 无限循环
+- (void)startIndeterminate {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self.finished) return;
+      CGFloat trackW = self->_track.bounds.size.width;
+      CGRect fr = self->_fill.frame; fr.origin.x = 0; fr.size.width = trackW * 0.32; self->_fill.frame = fr;
+      [self->_fill.layer removeAnimationForKey:@"DYYYIndeterminate"];
+      CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+      anim.fromValue = @(-fr.size.width);
+      anim.toValue = @(trackW);
+      anim.duration = 1.0;
+      anim.repeatCount = HUGE_VALF;
+      [self->_fill.layer addAnimation:anim forKey:@"DYYYIndeterminate"];
+    });
+}
+- (void)stopIndeterminate {
+    [self->_fill.layer removeAnimationForKey:@"DYYYIndeterminate"];
+    self->_fill.layer.transform = CATransform3DIdentity;
+}
 - (void)setIcon:(NSString *)name color:(UIColor *)color {
     _iconBg.backgroundColor = [color colorWithAlphaComponent:0.22];
     _iconView.image = [UIImage systemImageNamed:name
@@ -200,6 +219,7 @@ static UIViewController *DYYYTopVC(void) {
       hud->_subtitleLabel.text = @"点击取消";
       [hud relayoutForTitle:title subtitle:@"点击取消" hasTrack:YES];
       [hud present];
+      [hud startIndeterminate];
     };
     if (NSThread.isMainThread) make(); else dispatch_sync(dispatch_get_main_queue(), make);
     return hud;
@@ -207,6 +227,7 @@ static UIViewController *DYYYTopVC(void) {
 - (void)updateTitle:(NSString *)title fraction:(double)fraction {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (self.finished) return;
+      [self stopIndeterminate];
       if (title) self->_titleLabel.text = title;
       double f = MAX(0.02, MIN(1.0, fraction));
       [UIView animateWithDuration:0.2 animations:^{
@@ -221,6 +242,7 @@ static UIViewController *DYYYTopVC(void) {
       if (self.finished) return;
       self.finished = YES;
       self.cancelBlock = nil;
+      [self stopIndeterminate];
       [self setIcon:icon color:color];
       self->_titleLabel.text = title;
       self->_subtitleLabel.text = nil;
@@ -408,7 +430,6 @@ static void DYYYParseAndDownload(NSString *shareLink) {
     if (!url) { [DYYYHUD showResultFailure:@"接口地址无效"]; return; }
     __block NSURLSessionDataTask *task = nil;
     DYYYHUD *hud = [DYYYHUD showProgress:@"正在解析" cancel:^{ [task cancel]; }];
-    [hud updateTitle:@"正在解析" fraction:0.05];
     task = [[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
       dispatch_async(dispatch_get_main_queue(), ^{
         if (error) {
