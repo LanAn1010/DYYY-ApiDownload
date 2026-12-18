@@ -81,7 +81,11 @@ static UIViewController *DYYYTopVC(void) {
 - (void)dismissSilently;
 @end
 
+typedef NS_ENUM(NSInteger, DYYYHUDTone) { DYYYHUDToneProcessing, DYYYHUDToneSuccess, DYYYHUDToneFailure, DYYYHUDToneCancelled };
+static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((hex>>16)&255)/255.0 green:((hex>>8)&255)/255.0 blue:(hex&255)/255.0 alpha:a];}
 @implementation DYYYHUD {
+    UIVisualEffectView *_material;
+    DYYYHUDTone _tone;
     UIView *_iconBg;
     UIImageView *_iconView;
     UILabel *_titleLabel;
@@ -105,10 +109,18 @@ static UIViewController *DYYYTopVC(void) {
     CGFloat cardW = 208;
     CGFloat top = round(win.bounds.size.height * 0.165);
     if ((self = [super initWithFrame:CGRectMake(round((win.bounds.size.width - cardW) / 2), top, cardW, 96)])) {
-        self.backgroundColor = [UIColor colorWithRed:0.13 green:0.13 blue:0.14 alpha:0.96];
+        // 深浅自适应照 DYKiller DKPromptView：systemThickMaterial 毛玻璃 + overrideUserInterfaceStyle，
+        // 样式取 windowScene.traitCollection，未指定取 window.traitCollection，再未指定默认 Light
+        _material = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
+        _material.frame = self.bounds;
+        _material.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _material.layer.cornerRadius = 21;
+        _material.layer.cornerCurve = kCACornerCurveContinuous;
+        _material.clipsToBounds = YES;
+        _material.userInteractionEnabled = NO;
+        [self addSubview:_material];
         self.layer.cornerRadius = 21;
         self.layer.shadowColor = UIColor.blackColor.CGColor;
-        self.layer.shadowOpacity = 0.34;
         self.layer.shadowRadius = 14;
         self.layer.shadowOffset = CGSizeMake(0, 12);
         _iconBg = [[UIView alloc] initWithFrame:CGRectMake(round((cardW - 27) / 2), 12, 27, 27)];
@@ -118,28 +130,56 @@ static UIViewController *DYYYTopVC(void) {
         _iconView.contentMode = UIViewContentModeCenter;
         [_iconBg addSubview:_iconView];
         _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 44, cardW - 32, 18)];
-        _titleLabel.textColor = [UIColor colorWithWhite:1 alpha:0.94];
         _titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
         _titleLabel.textAlignment = NSTextAlignmentCenter;
         [self addSubview:_titleLabel];
         _subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 62, cardW - 32, 15)];
-        _subtitleLabel.textColor = [UIColor colorWithWhite:1 alpha:0.56];
         _subtitleLabel.font = [UIFont systemFontOfSize:11];
         _subtitleLabel.textAlignment = NSTextAlignmentCenter;
         [self addSubview:_subtitleLabel];
         CGFloat trackW = MIN(128, cardW - 32);
         _track = [[UIView alloc] initWithFrame:CGRectMake(round((cardW - trackW) / 2), 82, trackW, 3)];
-        _track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
         _track.layer.cornerRadius = 1.5;
         _track.clipsToBounds = YES;
         [self addSubview:_track];
         _fill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 3)];
-        _fill.backgroundColor = [UIColor colorWithRed:0x0A/255.0 green:0x84/255.0 blue:0xFF/255.0 alpha:1];
+        _fill.backgroundColor = DYYYHex(0x0A84FF, 1);
         _fill.layer.cornerRadius = 1.5;
         [_track addSubview:_fill];
         [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
     }
     return self;
+}
+- (UIUserInterfaceStyle)currentStyle {
+    UIWindow *win = [DYYYHUD keyWin];
+    UIUserInterfaceStyle style = win.windowScene.traitCollection.userInterfaceStyle;
+    if (style == UIUserInterfaceStyleUnspecified) style = win.traitCollection.userInterfaceStyle;
+    if (style == UIUserInterfaceStyleUnspecified) style = UIUserInterfaceStyleLight;
+    return style;
+}
+// 配色原样照抄 DYKiller DKPromptView dk_applyColors（light+dark 两套）
+- (void)applyColors {
+    UIUserInterfaceStyle style = [self currentStyle];
+    _material.overrideUserInterfaceStyle = style;
+    BOOL lightInk = style == UIUserInterfaceStyleDark;
+    uint32_t well = 0x0A84FF, glyph = lightInk ? 0x62B5FF : 0x087BEA;
+    CGFloat wellAlpha = lightInk ? 0.22 : 0.14;
+    switch (_tone) {
+        case DYYYHUDToneSuccess: well = 0x30D158; glyph = lightInk ? 0x63E58B : 0x1DAD4D; wellAlpha = lightInk ? 0.22 : 0.16; break;
+        case DYYYHUDToneFailure: well = 0xFF453A; glyph = lightInk ? 0xFF8A83 : 0xD92D25; break;
+        case DYYYHUDToneCancelled: well = 0x787880; glyph = lightInk ? 0xB8B9C1 : 0x686A73; wellAlpha = lightInk ? 0.25 : 0.16; break;
+        case DYYYHUDToneProcessing: break;
+    }
+    _iconBg.backgroundColor = DYYYHex(well, wellAlpha);
+    _iconView.tintColor = DYYYHex(glyph, 1);
+    _titleLabel.textColor = lightInk ? [UIColor colorWithWhite:1 alpha:0.94] : DYYYHex(0x17181D, 1);
+    _subtitleLabel.textColor = lightInk ? [UIColor colorWithWhite:1 alpha:0.56] : DYYYHex(0x161823, 0.58);
+    _track.backgroundColor = lightInk ? [UIColor colorWithWhite:1 alpha:0.16] : DYYYHex(0x161823, 0.14);
+    self.layer.shadowOpacity = style == UIUserInterfaceStyleDark ? 0.34 : 0.16;
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [self applyColors];
 }
 - (void)relayoutForTitle:(NSString *)title subtitle:(NSString *)subtitle hasTrack:(BOOL)hasTrack {
     UIWindow *win = [DYYYHUD keyWin];
@@ -188,17 +228,18 @@ static UIViewController *DYYYTopVC(void) {
     [self->_fill.layer removeAnimationForKey:@"DYYYIndeterminate"];
     self->_fill.layer.transform = CATransform3DIdentity;
 }
-- (void)setIcon:(NSString *)name color:(UIColor *)color {
-    _iconBg.backgroundColor = [color colorWithAlphaComponent:0.22];
+- (void)setIcon:(NSString *)name tone:(DYYYHUDTone)tone {
+    _tone = tone;
     _iconView.image = [UIImage systemImageNamed:name
         withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]];
-    _iconView.tintColor = color;
+    [self applyColors];
 }
 - (void)present {
     UIWindow *win = [DYYYHUD keyWin];
     if (!win) return;
     self.alpha = 0;
     self.transform = CGAffineTransformMakeTranslation(0, -16);
+    [self applyColors];
     [win addSubview:self];
     [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0.4 options:0
         animations:^{ self.alpha = 1; self.transform = CGAffineTransformIdentity; } completion:nil];
@@ -214,7 +255,7 @@ static UIViewController *DYYYTopVC(void) {
     dispatch_block_t make = ^{
       hud = [[DYYYHUD alloc] init];
       hud.cancelBlock = cancel;
-      [hud setIcon:@"arrow.down.to.line" color:[UIColor colorWithRed:0x62/255.0 green:0xB5/255.0 blue:0xFF/255.0 alpha:1]];
+      [hud setIcon:@"arrow.down.to.line" tone:DYYYHUDToneProcessing];
       hud->_titleLabel.text = title;
       hud->_subtitleLabel.text = @"点击取消";
       [hud relayoutForTitle:title subtitle:@"点击取消" hasTrack:YES];
@@ -237,13 +278,13 @@ static UIViewController *DYYYTopVC(void) {
       }];
     });
 }
-- (void)finishWithIcon:(NSString *)icon color:(UIColor *)color title:(NSString *)title {
+- (void)finishWithIcon:(NSString *)icon tone:(DYYYHUDTone)tone title:(NSString *)title {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (self.finished) return;
       self.finished = YES;
       self.cancelBlock = nil;
       [self stopIndeterminate];
-      [self setIcon:icon color:color];
+      [self setIcon:icon tone:tone];
       self->_titleLabel.text = title;
       self->_subtitleLabel.text = nil;
       [UIView animateWithDuration:0.25 animations:^{ [self relayoutForTitle:title subtitle:nil hasTrack:NO]; }];
@@ -256,16 +297,16 @@ static UIViewController *DYYYTopVC(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
     });
-    [self finishWithIcon:@"checkmark" color:[UIColor colorWithRed:0x63/255.0 green:0xE5/255.0 blue:0x8B/255.0 alpha:1] title:title];
+    [self finishWithIcon:@"checkmark" tone:DYYYHUDToneSuccess title:title];
 }
 - (void)finishFailure:(NSString *)title {
     dispatch_async(dispatch_get_main_queue(), ^{
       [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeError];
     });
-    [self finishWithIcon:@"exclamationmark" color:[UIColor colorWithRed:0xFF/255.0 green:0x8A/255.0 blue:0x83/255.0 alpha:1] title:title];
+    [self finishWithIcon:@"exclamationmark" tone:DYYYHUDToneFailure title:title];
 }
 - (void)finishCancelled {
-    [self finishWithIcon:@"xmark" color:[UIColor colorWithRed:0xB8/255.0 green:0xB9/255.0 blue:0xC1/255.0 alpha:1] title:@"已取消"];
+    [self finishWithIcon:@"xmark" tone:DYYYHUDToneCancelled title:@"已取消"];
 }
 - (void)dismissSilently {
     dispatch_async(dispatch_get_main_queue(), ^{
