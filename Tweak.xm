@@ -7,6 +7,35 @@
 
 static NSString *const kApiKey = @"DYYYInterfaceDownload";
 static NSString *const kDefaultApi = @"https://parse.lxin.us.ci/?quality=origin&url=";
+// 提示面板材质三档照 DYKiller DKMakeGlassChoice：开关键+清透键两个 BOOL，默认清透玻璃
+static NSString *const kGlassKey = @"DYYYApiDownloadGlass";
+static NSString *const kGlassClearKey = @"DYYYApiDownloadGlassClear";
+typedef NS_ENUM(NSInteger, DYYYMaterial) { DYYYMaterialBlur, DYYYMaterialRegular, DYYYMaterialClear };
+static BOOL DYYYGlassOSAvailable(void) {
+    if (@available(iOS 26.0, *)) return NSClassFromString(@"UIGlassEffect") != nil;
+    return NO;
+}
+static DYYYMaterial DYYYCurrentMaterial(void) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if (!DYYYGlassOSAvailable()) return DYYYMaterialBlur;
+    if (![d objectForKey:kGlassKey]) return DYYYMaterialClear; // 未设置默认清透玻璃
+    if (![d boolForKey:kGlassKey]) return DYYYMaterialBlur;
+    return [d boolForKey:kGlassClearKey] ? DYYYMaterialClear : DYYYMaterialRegular;
+}
+static NSString *DYYYMaterialName(DYYYMaterial m) {
+    return m == DYYYMaterialClear ? @"清透玻璃" : (m == DYYYMaterialRegular ? @"模糊玻璃" : @"关闭");
+}
+// 玻璃视图照 DYKiller DKGlassFlexView：flex 触摸源指向真正接收触摸的卡片
+@interface DYYYGlassFlexView : UIVisualEffectView
+@property(nonatomic, weak) UIView *flexSourceView;
+@end
+@implementation DYYYGlassFlexView
+- (UIView *)_flexInteractionGestureView {
+    UIView *source = self.flexSourceView;
+    if (source && source.window) return source;
+    return [super _flexInteractionGestureView];
+}
+@end
 
 @interface AWELongPressPanelBaseViewModel : NSObject
 @property(nonatomic, copy) NSString *describeString;
@@ -84,7 +113,9 @@ static UIViewController *DYYYTopVC(void) {
 typedef NS_ENUM(NSInteger, DYYYHUDTone) { DYYYHUDToneProcessing, DYYYHUDToneSuccess, DYYYHUDToneFailure, DYYYHUDToneCancelled };
 static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((hex>>16)&255)/255.0 green:((hex>>8)&255)/255.0 blue:(hex&255)/255.0 alpha:a];}
 @implementation DYYYHUD {
-    UIVisualEffectView *_material;
+    DYYYGlassFlexView *_material;
+    UIView *_shadowView;
+    DYYYMaterial _materialKind;
     DYYYHUDTone _tone;
     UIView *_iconBg;
     UIImageView *_iconView;
@@ -109,20 +140,21 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
     CGFloat cardW = 208;
     CGFloat top = round(win.bounds.size.height * 0.165);
     if ((self = [super initWithFrame:CGRectMake(round((win.bounds.size.width - cardW) / 2), top, cardW, 96)])) {
-        // 深浅自适应照 DYKiller DKPromptView：systemThickMaterial 毛玻璃 + overrideUserInterfaceStyle，
-        // 样式取 windowScene.traitCollection，未指定取 window.traitCollection，再未指定默认 Light
-        _material = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
+        // 材质照 DYKiller DKPromptView：shadowView 独立阴影（仅毛玻璃档显示），
+        // material 为 DKGlassFlexView 等价实现，flex 触摸源指向卡片本身
+        _shadowView = [[UIView alloc] initWithFrame:self.bounds];
+        _shadowView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _shadowView.userInteractionEnabled = NO;
+        _shadowView.layer.shadowColor = UIColor.blackColor.CGColor;
+        _shadowView.layer.shadowOffset = CGSizeMake(0, 12);
+        _shadowView.layer.shadowRadius = 14;
+        [self addSubview:_shadowView];
+        _material = [[DYYYGlassFlexView alloc] initWithEffect:nil];
+        _material.flexSourceView = self;
         _material.frame = self.bounds;
         _material.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        _material.layer.cornerRadius = 21;
-        _material.layer.cornerCurve = kCACornerCurveContinuous;
-        _material.clipsToBounds = YES;
         _material.userInteractionEnabled = NO;
         [self addSubview:_material];
-        self.layer.cornerRadius = 21;
-        self.layer.shadowColor = UIColor.blackColor.CGColor;
-        self.layer.shadowRadius = 14;
-        self.layer.shadowOffset = CGSizeMake(0, 12);
         _iconBg = [[UIView alloc] initWithFrame:CGRectMake(round((cardW - 27) / 2), 12, 27, 27)];
         _iconBg.layer.cornerRadius = 13.5;
         [self addSubview:_iconBg];
@@ -157,11 +189,55 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
     if (style == UIUserInterfaceStyleUnspecified) style = UIUserInterfaceStyleLight;
     return style;
 }
-// 配色原样照抄 DYKiller DKPromptView dk_applyColors（light+dark 两套）
+// 材质配置照 DYKiller DKPromptView dk_configureMaterial / dk_targetEffect
+- (void)configureMaterial {
+    _materialKind = DYYYCurrentMaterial();
+    UIUserInterfaceStyle style = [self currentStyle];
+    BOOL blur = _materialKind == DYYYMaterialBlur;
+    _material.overrideUserInterfaceStyle = _materialKind == DYYYMaterialClear ? UIUserInterfaceStyleUnspecified : style;
+    _material.layer.cornerRadius = blur ? 21 : 0;
+    _material.layer.cornerCurve = kCACornerCurveContinuous;
+    _material.clipsToBounds = blur;
+    if (@available(iOS 26.0, *)) {
+        Class cc = NSClassFromString(@"UICornerConfiguration");
+        Class cr = NSClassFromString(@"UICornerRadius");
+        if (cc && cr && [_material respondsToSelector:@selector(setCornerConfiguration:)]) {
+            // fixedRadius: 参数是 CGFloat，用 NSInvocation 传
+            NSInvocation *inv = [NSInvocation invocationWithMethodSignature:[cr methodSignatureForSelector:@selector(fixedRadius:)]];
+            inv.target = cr; inv.selector = @selector(fixedRadius:);
+            CGFloat r = 21.0; [inv setArgument:&r atIndex:2]; [inv invoke];
+            __unsafe_unretained id radius = nil; [inv getReturnValue:&radius];
+            id config = [cc performSelector:@selector(configurationWithUniformRadius:) withObject:radius];
+            [_material performSelector:@selector(setCornerConfiguration:) withObject:config];
+        }
+    }
+    _material.effect = [self targetEffect];
+}
+- (UIVisualEffect *)targetEffect {
+    if (_materialKind != DYYYMaterialBlur && DYYYGlassOSAvailable()) {
+        BOOL clear = _materialKind == DYYYMaterialClear;
+        Class cls = NSClassFromString(@"UIGlassEffect");
+        // UIGlassEffectStyle: Regular=0, Clear=1；动态调用避免旧 SDK 编译失败
+        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:[cls methodSignatureForSelector:@selector(effectWithStyle:)]];
+        inv.target = cls; inv.selector = @selector(effectWithStyle:);
+        NSInteger styleArg = clear ? 1 : 0; [inv setArgument:&styleArg atIndex:2]; [inv invoke];
+        __unsafe_unretained id effect = nil; [inv getReturnValue:&effect];
+        if (effect) {
+            // tintColor 照 DYKiller DKGlassTintForStyle：清透+深色 black 0.30，其余 nil
+            UIColor *tint = (clear && [self currentStyle] == UIUserInterfaceStyleDark)
+                ? [UIColor colorWithWhite:0 alpha:0.30] : nil;
+            [effect setValue:tint forKey:@"tintColor"];
+            [effect setValue:@YES forKey:@"interactive"];
+            return effect;
+        }
+    }
+    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
+}
+// 配色原样照抄 DYKiller DKPromptView dk_applyColors：清透玻璃恒白字（lightInk），
+// 模糊玻璃/毛玻璃按深浅模式
 - (void)applyColors {
     UIUserInterfaceStyle style = [self currentStyle];
-    _material.overrideUserInterfaceStyle = style;
-    BOOL lightInk = style == UIUserInterfaceStyleDark;
+    BOOL lightInk = _materialKind == DYYYMaterialClear || style == UIUserInterfaceStyleDark;
     uint32_t well = 0x0A84FF, glyph = lightInk ? 0x62B5FF : 0x087BEA;
     CGFloat wellAlpha = lightInk ? 0.22 : 0.14;
     switch (_tone) {
@@ -175,11 +251,13 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
     _titleLabel.textColor = lightInk ? [UIColor colorWithWhite:1 alpha:0.94] : DYYYHex(0x17181D, 1);
     _subtitleLabel.textColor = lightInk ? [UIColor colorWithWhite:1 alpha:0.56] : DYYYHex(0x161823, 0.58);
     _track.backgroundColor = lightInk ? [UIColor colorWithWhite:1 alpha:0.16] : DYYYHex(0x161823, 0.14);
-    self.layer.shadowOpacity = style == UIUserInterfaceStyleDark ? 0.34 : 0.16;
+    _shadowView.hidden = _materialKind != DYYYMaterialBlur;
+    _shadowView.layer.shadowOpacity = style == UIUserInterfaceStyleDark ? 0.34 : 0.16;
+    _shadowView.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:21].CGPath;
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
-    if (previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [self applyColors];
+    if (previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle) { [self configureMaterial]; [self applyColors]; }
 }
 - (void)relayoutForTitle:(NSString *)title subtitle:(NSString *)subtitle hasTrack:(BOOL)hasTrack {
     UIWindow *win = [DYYYHUD keyWin];
@@ -205,6 +283,7 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
         y += 3;
     }
     CGFloat h = y + 11;
+    _shadowView.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, cardW, h) cornerRadius:21].CGPath;
     CGFloat top = round(win.bounds.size.height * 0.165);
     self.frame = CGRectMake(round((win.bounds.size.width - cardW) / 2), top, cardW, h);
 }
@@ -230,6 +309,7 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
 }
 - (void)setIcon:(NSString *)name tone:(DYYYHUDTone)tone {
     _tone = tone;
+    _materialKind = DYYYCurrentMaterial();
     _iconView.image = [UIImage systemImageNamed:name
         withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]];
     [self applyColors];
@@ -239,6 +319,7 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
     if (!win) return;
     self.alpha = 0;
     self.transform = CGAffineTransformMakeTranslation(0, -16);
+    [self configureMaterial];
     [self applyColors];
     [win addSubview:self];
     [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0.4 options:0
@@ -505,6 +586,27 @@ static void DYYYShowApiSettings(void) {
         tf.clearButtonMode = UITextFieldViewModeWhileEditing;
       }];
       [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+      NSString *matTitle = [NSString stringWithFormat:@"提示面板材质：%@", DYYYMaterialName(DYYYCurrentMaterial())];
+      [alert addAction:[UIAlertAction actionWithTitle:matTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"提示面板材质"
+            message:@"关闭仅关闭玻璃效果，面板仍使用系统模糊；模糊玻璃使用 iOS 26 Regular；清透玻璃显示更多背后画面细节。"
+            preferredStyle:UIAlertControllerStyleActionSheet];
+        NSArray<NSString *> *opts = @[@"关闭", @"模糊玻璃", @"清透玻璃"];
+        for (NSInteger i = 0; i < 3; i++) {
+            [sheet addAction:[UIAlertAction actionWithTitle:opts[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+              NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+              [d setBool:i > 0 forKey:kGlassKey];
+              [d setBool:i == 2 forKey:kGlassClearKey];
+              [d synchronize];
+              [DYYYHUD showResultSuccess:[NSString stringWithFormat:@"已切换为%@", opts[i]]];
+            }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        UIViewController *vc = DYYYTopVC();
+        sheet.popoverPresentationController.sourceView = vc.view;
+        sheet.popoverPresentationController.sourceRect = CGRectMake(vc.view.bounds.size.width/2, vc.view.bounds.size.height/2, 1, 1);
+        [vc presentViewController:sheet animated:YES completion:nil];
+      }]];
       [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:kApiKey];
         [DYYYHUD showResultSuccess:@"已恢复默认接口"];
