@@ -26,6 +26,9 @@ static NSString *DYYYMaterialName(DYYYMaterial m) {
     return m == DYYYMaterialClear ? @"清透玻璃" : (m == DYYYMaterialRegular ? @"模糊玻璃" : @"关闭");
 }
 // 玻璃视图照 DYKiller DKGlassFlexView：flex 触摸源指向真正接收触摸的卡片
+@interface UIView (DYYYFlexPrivate)
+- (UIView *)_flexInteractionGestureView;
+@end
 @interface DYYYGlassFlexView : UIVisualEffectView
 @property(nonatomic, weak) UIView *flexSourceView;
 @end
