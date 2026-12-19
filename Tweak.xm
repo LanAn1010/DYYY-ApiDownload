@@ -86,12 +86,13 @@ static NSString *DYYYApiURL(void) {
     return api.length > 0 ? api : kDefaultApi;
 }
 
-// 视频大小/分辨率显示：优先解析接口 data 的 width/height/size（默认接口实测有这三个字段），
-// 缺失时大小用下载 Content-Length、分辨率用 AVURLAsset 读本地文件兜底
+// 视频大小/分辨率显示：接口 data 的 width/height 是预览尺寸（如 540 宽）不是原画实际分辨率，不能用；
+// 分辨率以 AVURLAsset 视频轨 naturalSize 为准（直链并行探测，下载完本地文件再校正）。
+// 大小用十进制 MB 与 iOS 相册一致；接口 size 仅作下载前预估，之后以 Content-Length/本地实际字节为准
 static NSString *DYYYFormatBytes(int64_t bytes) {
     if (bytes <= 0) return nil;
-    if (bytes < 1024 * 1024) return [NSString stringWithFormat:@"%.0f KB", bytes / 1024.0];
-    return [NSString stringWithFormat:@"%.1f MB", bytes / 1048576.0];
+    if (bytes < 1000000) return [NSString stringWithFormat:@"%.0f KB", bytes / 1000.0];
+    return [NSString stringWithFormat:@"%.1f MB", bytes / 1000000.0];
 }
 static NSString *DYYYResolutionLabel(NSInteger w, NSInteger h) {
     if (w <= 0 || h <= 0) return nil;
@@ -109,11 +110,18 @@ static int64_t DYYYIntValue(id v) {
     if ([v isKindOfClass:NSString.class]) return [v longLongValue];
     return 0;
 }
-// 从解析结果字典取分辨率标注和大小（字节），取不到为 nil/0
+// 从解析结果字典只取大小预估（字节）；width/height 是预览尺寸，不取
 static void DYYYMetaFromDict(NSDictionary *d, NSString **resOut, int64_t *sizeOut) {
+    (void)resOut;
     if (![d isKindOfClass:NSDictionary.class]) return;
-    if (resOut && !*resOut) *resOut = DYYYResolutionLabel(DYYYIntValue(d[@"width"]), DYYYIntValue(d[@"height"]));
     if (sizeOut && *sizeOut <= 0) *sizeOut = DYYYIntValue(d[@"size"]);
+}
+// 从 AVURLAsset 视频轨读实际分辨率标注，读不到返回 nil
+static NSString *DYYYResLabelFromAsset(AVURLAsset *asset) {
+    AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    if (!track) return nil;
+    CGSize s = CGSizeApplyAffineTransform(track.naturalSize, track.preferredTransform);
+    return DYYYResolutionLabel((NSInteger)llround(fabs(s.width)), (NSInteger)llround(fabs(s.height)));
 }
 
 static UIViewController *DYYYTopVC(void) {
@@ -464,6 +472,9 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
 @property(nonatomic, copy) NSString *resLabel;
 @property(nonatomic, assign) int64_t sizeBytes;
 @property(nonatomic, strong) NSMutableDictionary *imageState; // 图集: @{total: 累计字节, count: 张数}
+@property(nonatomic, strong) AVURLAsset *probeAsset; // 直链分辨率探测，加载完释放
+@property(nonatomic, assign) double lastFraction;
+@property(nonatomic, assign) BOOL localResResolved; // 已用本地文件校正，远程探测结果不再覆盖
 @property(nonatomic, copy) void (^completion)(BOOL success);
 @end
 
@@ -483,8 +494,35 @@ static NSMutableSet *DYYYActiveDownloaders(void) {
     self.session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:nil];
     self.task = [self.session downloadTaskWithURL:self.url];
     [self.task resume];
+    [self probeRemoteResolution];
+}
+// 解析拿到直链后并行探测实际分辨率：异步加载视频轨 naturalSize，加载到就更新卡片副标题
+- (void)probeRemoteResolution {
+    if (!self.isVideo || self.imageState || !self.url) return;
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:self.url options:nil];
+    self.probeAsset = asset;
+    __weak typeof(self) weak = self;
+    [asset loadValuesAsynchronouslyForKeys:@[@"tracks"] completionHandler:^{
+      if ([asset statusOfValueForKey:@"tracks" error:nil] != AVKeyValueStatusLoaded) { weak.probeAsset = nil; return; }
+      AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+      if (!track) { weak.probeAsset = nil; return; }
+      [track loadValuesAsynchronouslyForKeys:@[@"naturalSize", @"preferredTransform"] completionHandler:^{
+        NSString *label = DYYYResLabelFromAsset(asset);
+        dispatch_async(dispatch_get_main_queue(), ^{
+          __strong typeof(weak) self = weak;
+          if (!self) return;
+          self.probeAsset = nil;
+          if (!label.length || self.localResResolved || self.hud.finished) return;
+          self.resLabel = label;
+          [self.hud updateTitle:self.title subtitle:[self infoSubtitle:YES]
+                       fraction:self.lastFraction > 0 ? self.lastFraction : 0.02];
+        });
+      }];
+    }];
 }
 - (void)done:(BOOL)success {
+    [self.probeAsset cancelLoading];
+    self.probeAsset = nil;
     [self.session finishTasksAndInvalidate];
     if (self.completion) self.completion(success);
     [DYYYActiveDownloaders() removeObject:self];
@@ -503,8 +541,9 @@ static NSMutableSet *DYYYActiveDownloaders(void) {
     didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)total
     totalBytesExpectedToWrite:(int64_t)expected {
     double f = expected > 0 ? (double)total / (double)expected : 0.05;
-    // 接口没给大小时用 Content-Length 补上（图集单张大小不代表总大小，不补）
-    if (expected > 0 && self.sizeBytes <= 0 && !self.imageState) self.sizeBytes = expected;
+    self.lastFraction = f;
+    // 大小以 Content-Length 为准，覆盖接口预估（图集单张大小不代表总大小，不覆盖）
+    if (expected > 0 && !self.imageState) self.sizeBytes = expected;
     [self.hud updateTitle:self.title subtitle:[self infoSubtitle:YES] fraction:f];
 }
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
@@ -517,17 +556,13 @@ static NSMutableSet *DYYYActiveDownloaders(void) {
     int64_t fileBytes = [[[NSFileManager defaultManager] attributesOfItemAtPath:dest.path error:nil] fileSize];
     if (self.imageState) {
         self.imageState[@"total"] = @([self.imageState[@"total"] longLongValue] + fileBytes);
-    } else if (self.sizeBytes <= 0) {
-        self.sizeBytes = fileBytes;
+    } else if (fileBytes > 0) {
+        self.sizeBytes = fileBytes; // 以本地实际字节为准
     }
-    if (isVideo && !self.resLabel.length) {
-        // 接口没给宽高时读本地视频轨分辨率兜底
-        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:dest options:nil];
-        AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
-        if (track) {
-            CGSize s = CGSizeApplyAffineTransform(track.naturalSize, track.preferredTransform);
-            self.resLabel = DYYYResolutionLabel((NSInteger)llround(fabs(s.width)), (NSInteger)llround(fabs(s.height)));
-        }
+    if (isVideo) {
+        // 下载完成后以本地文件视频轨为准校正分辨率；读不到保留远程探测结果，都没有就不显示
+        NSString *label = DYYYResLabelFromAsset([AVURLAsset URLAssetWithURL:dest options:nil]);
+        if (label.length) { self.resLabel = label; self.localResResolved = YES; }
     }
     [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
       if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
