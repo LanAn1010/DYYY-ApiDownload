@@ -3,6 +3,7 @@
 // https://github.com/huami1314/DYYY
 #import <UIKit/UIKit.h>
 #import <Photos/Photos.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 
 static NSString *const kApiKey = @"DYYYInterfaceDownload";
@@ -85,6 +86,36 @@ static NSString *DYYYApiURL(void) {
     return api.length > 0 ? api : kDefaultApi;
 }
 
+// 视频大小/分辨率显示：优先解析接口 data 的 width/height/size（默认接口实测有这三个字段），
+// 缺失时大小用下载 Content-Length、分辨率用 AVURLAsset 读本地文件兜底
+static NSString *DYYYFormatBytes(int64_t bytes) {
+    if (bytes <= 0) return nil;
+    if (bytes < 1024 * 1024) return [NSString stringWithFormat:@"%.0f KB", bytes / 1024.0];
+    return [NSString stringWithFormat:@"%.1f MB", bytes / 1048576.0];
+}
+static NSString *DYYYResolutionLabel(NSInteger w, NSInteger h) {
+    if (w <= 0 || h <= 0) return nil;
+    NSInteger shortEdge = MIN(w, h);
+    if (shortEdge >= 2160) return @"4K";
+    if (shortEdge >= 1440) return @"2K";
+    if (shortEdge >= 1080) return @"1080p";
+    if (shortEdge >= 720) return @"720p";
+    if (shortEdge >= 540) return @"540p";
+    if (shortEdge >= 480) return @"480p";
+    return [NSString stringWithFormat:@"%ld×%ld", (long)w, (long)h];
+}
+static int64_t DYYYIntValue(id v) {
+    if ([v isKindOfClass:NSNumber.class]) return [v longLongValue];
+    if ([v isKindOfClass:NSString.class]) return [v longLongValue];
+    return 0;
+}
+// 从解析结果字典取分辨率标注和大小（字节），取不到为 nil/0
+static void DYYYMetaFromDict(NSDictionary *d, NSString **resOut, int64_t *sizeOut) {
+    if (![d isKindOfClass:NSDictionary.class]) return;
+    if (resOut && !*resOut) *resOut = DYYYResolutionLabel(DYYYIntValue(d[@"width"]), DYYYIntValue(d[@"height"]));
+    if (sizeOut && *sizeOut <= 0) *sizeOut = DYYYIntValue(d[@"size"]);
+}
+
 static UIViewController *DYYYTopVC(void) {
     UIWindow *win = nil;
     for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -107,7 +138,9 @@ static UIViewController *DYYYTopVC(void) {
 + (void)showResultSuccess:(NSString *)title;
 + (void)showResultFailure:(NSString *)title;
 - (void)updateTitle:(NSString *)title fraction:(double)fraction;
+- (void)updateTitle:(NSString *)title subtitle:(NSString *)subtitle fraction:(double)fraction;
 - (void)finishSuccess:(NSString *)title;
+- (void)finishSuccess:(NSString *)title subtitle:(NSString *)subtitle;
 - (void)finishFailure:(NSString *)title;
 - (void)finishCancelled;
 - (void)dismissSilently;
@@ -350,10 +383,19 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
     return hud;
 }
 - (void)updateTitle:(NSString *)title fraction:(double)fraction {
+    [self updateTitle:title subtitle:nil fraction:fraction];
+}
+- (void)updateTitle:(NSString *)title subtitle:(NSString *)subtitle fraction:(double)fraction {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (self.finished) return;
       [self stopIndeterminate];
       if (title) self->_titleLabel.text = title;
+      if (subtitle && ![subtitle isEqualToString:self->_subtitleLabel.text]) {
+          self->_subtitleLabel.text = subtitle;
+          [UIView animateWithDuration:0.25 animations:^{
+            [self relayoutForTitle:self->_titleLabel.text subtitle:subtitle hasTrack:YES];
+          }];
+      }
       double f = MAX(0.02, MIN(1.0, fraction));
       [UIView animateWithDuration:0.2 animations:^{
         CGRect r = self->_fill.frame;
@@ -363,6 +405,9 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
     });
 }
 - (void)finishWithIcon:(NSString *)icon tone:(DYYYHUDTone)tone title:(NSString *)title {
+    [self finishWithIcon:icon tone:tone title:title subtitle:nil];
+}
+- (void)finishWithIcon:(NSString *)icon tone:(DYYYHUDTone)tone title:(NSString *)title subtitle:(NSString *)subtitle {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (self.finished) return;
       self.finished = YES;
@@ -370,18 +415,19 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
       [self stopIndeterminate];
       [self setIcon:icon tone:tone];
       self->_titleLabel.text = title;
-      self->_subtitleLabel.text = nil;
-      [UIView animateWithDuration:0.25 animations:^{ [self relayoutForTitle:title subtitle:nil hasTrack:NO]; }];
+      self->_subtitleLabel.text = subtitle;
+      [UIView animateWithDuration:0.25 animations:^{ [self relayoutForTitle:title subtitle:subtitle hasTrack:NO]; }];
       if (!self.superview) [self present];
       [self autoDismiss];
     });
 }
-- (void)finishSuccess:(NSString *)title {
+- (void)finishSuccess:(NSString *)title { [self finishSuccess:title subtitle:nil]; }
+- (void)finishSuccess:(NSString *)title subtitle:(NSString *)subtitle {
     if (self.suppressResult) return;
     dispatch_async(dispatch_get_main_queue(), ^{
       [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
     });
-    [self finishWithIcon:@"checkmark" tone:DYYYHUDToneSuccess title:title];
+    [self finishWithIcon:@"checkmark" tone:DYYYHUDToneSuccess title:title subtitle:subtitle];
 }
 - (void)finishFailure:(NSString *)title {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -415,6 +461,9 @@ static UIColor *DYYYHex(uint32_t hex, CGFloat a){return [UIColor colorWithRed:((
 @property(nonatomic, strong) NSURL *url;
 @property(nonatomic, assign) BOOL isVideo;
 @property(nonatomic, copy) NSString *title;
+@property(nonatomic, copy) NSString *resLabel;
+@property(nonatomic, assign) int64_t sizeBytes;
+@property(nonatomic, strong) NSMutableDictionary *imageState; // 图集: @{total: 累计字节, count: 张数}
 @property(nonatomic, copy) void (^completion)(BOOL success);
 @end
 
@@ -440,11 +489,23 @@ static NSMutableSet *DYYYActiveDownloaders(void) {
     if (self.completion) self.completion(success);
     [DYYYActiveDownloaders() removeObject:self];
 }
+- (NSString *)infoSubtitle:(BOOL)withCancel {
+    NSMutableArray *parts = [NSMutableArray array];
+    if (self.imageState) [parts addObject:[NSString stringWithFormat:@"共%@张", self.imageState[@"count"]]];
+    if (self.resLabel.length) [parts addObject:self.resLabel];
+    int64_t bytes = self.imageState ? [self.imageState[@"total"] longLongValue] : self.sizeBytes;
+    NSString *size = DYYYFormatBytes(bytes);
+    if (size) [parts addObject:size];
+    if (withCancel) [parts addObject:@"点击取消"];
+    return parts.count ? [parts componentsJoinedByString:@" · "] : nil;
+}
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
     didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)total
     totalBytesExpectedToWrite:(int64_t)expected {
     double f = expected > 0 ? (double)total / (double)expected : 0.05;
-    [self.hud updateTitle:self.title fraction:f];
+    // 接口没给大小时用 Content-Length 补上（图集单张大小不代表总大小，不补）
+    if (expected > 0 && self.sizeBytes <= 0 && !self.imageState) self.sizeBytes = expected;
+    [self.hud updateTitle:self.title subtitle:[self infoSubtitle:YES] fraction:f];
 }
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
     didFinishDownloadingToURL:(NSURL *)location {
@@ -453,6 +514,21 @@ static NSMutableSet *DYYYActiveDownloaders(void) {
         [NSString stringWithFormat:@"dyyy_%@.%@", NSUUID.UUID.UUIDString, ext]]];
     [[NSFileManager defaultManager] moveItemAtURL:location toURL:dest error:nil];
     BOOL isVideo = self.isVideo;
+    int64_t fileBytes = [[[NSFileManager defaultManager] attributesOfItemAtPath:dest.path error:nil] fileSize];
+    if (self.imageState) {
+        self.imageState[@"total"] = @([self.imageState[@"total"] longLongValue] + fileBytes);
+    } else if (self.sizeBytes <= 0) {
+        self.sizeBytes = fileBytes;
+    }
+    if (isVideo && !self.resLabel.length) {
+        // 接口没给宽高时读本地视频轨分辨率兜底
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:dest options:nil];
+        AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        if (track) {
+            CGSize s = CGSizeApplyAffineTransform(track.naturalSize, track.preferredTransform);
+            self.resLabel = DYYYResolutionLabel((NSInteger)llround(fabs(s.width)), (NSInteger)llround(fabs(s.height)));
+        }
+    }
     [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
       if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
           [self.hud finishFailure:@"没有相册权限"];
@@ -463,7 +539,7 @@ static NSMutableSet *DYYYActiveDownloaders(void) {
         if (isVideo) [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:dest];
         else [PHAssetChangeRequest creationRequestForAssetFromImageAtFileURL:dest];
       } completionHandler:^(BOOL success, NSError *err) {
-        if (success) [self.hud finishSuccess:@"已保存到相册"];
+        if (success) [self.hud finishSuccess:@"已保存到相册" subtitle:[self infoSubtitle:NO]];
         else [self.hud finishFailure:@"保存失败"];
         [self done:success];
       }];
@@ -477,36 +553,50 @@ static NSMutableSet *DYYYActiveDownloaders(void) {
 }
 @end
 
-static void DYYYSaveToPhotos(NSURL *url, BOOL isVideo, DYYYHUD *hud, NSString *title, void (^completion)(BOOL)) {
+static void DYYYSaveToPhotos(NSURL *url, BOOL isVideo, DYYYHUD *hud, NSString *title,
+                             NSString *resLabel, int64_t sizeBytes, NSMutableDictionary *imageState,
+                             void (^completion)(BOOL)) {
     if (!hud) hud = [DYYYHUD showProgress:@"正在保存" cancel:nil];
-    [hud updateTitle:title ?: @"正在保存" fraction:0.02];
     DYYYDownloader *dl = [[DYYYDownloader alloc] init];
     dl.hud = hud;
     dl.url = url;
     dl.isVideo = isVideo;
     dl.title = title ?: @"正在保存";
+    dl.resLabel = resLabel;
+    dl.sizeBytes = sizeBytes;
+    dl.imageState = imageState;
     dl.completion = completion;
+    [hud updateTitle:dl.title subtitle:[dl infoSubtitle:YES] fraction:0.02];
     [dl start];
 }
 
-static void DYYYSaveImages(NSArray<NSString *> *urls, NSUInteger idx, DYYYHUD *hud) {
+static void DYYYSaveImages(NSArray<NSString *> *urls, NSUInteger idx, DYYYHUD *hud, NSMutableDictionary *state) {
     if (idx >= urls.count) return;
+    if (!state) state = [@{@"total": @0, @"count": @(urls.count)} mutableCopy];
     NSString *title = urls.count > 1
         ? [NSString stringWithFormat:@"正在保存 %lu/%lu", (unsigned long)idx + 1, (unsigned long)urls.count]
         : @"正在保存";
     hud.suppressResult = (idx + 1 < urls.count);
-    DYYYSaveToPhotos([NSURL URLWithString:urls[idx]], NO, hud, title, ^(BOOL success) {
-      if (success && idx + 1 < urls.count) DYYYSaveImages(urls, idx + 1, hud);
+    DYYYSaveToPhotos([NSURL URLWithString:urls[idx]], NO, hud, title, nil, 0, state, ^(BOOL success) {
+      if (success && idx + 1 < urls.count) DYYYSaveImages(urls, idx + 1, hud, state);
     });
 }
 
 static void DYYYHandleData(NSDictionary *data, DYYYHUD *hud) {
+    NSString *resLabel = nil;
+    int64_t sizeBytes = 0;
+    DYYYMetaFromDict(data, &resLabel, &sizeBytes);
     // 字段处理同 huami DYYYManager handleVideoData:
     NSArray *videoList = data[@"video_list"];
     if ([videoList isKindOfClass:NSArray.class] && videoList.count > 0) {
         NSMutableArray *opts = [NSMutableArray array];
         for (NSDictionary *v in videoList) if ([v isKindOfClass:NSDictionary.class] && [v[@"url"] length]) [opts addObject:v];
-        if (opts.count == 1) { DYYYSaveToPhotos([NSURL URLWithString:opts[0][@"url"]], YES, hud, @"正在保存", nil); return; }
+        if (opts.count == 1) {
+            NSString *r = resLabel; int64_t sz = sizeBytes;
+            DYYYMetaFromDict(opts[0], &r, &sz);
+            DYYYSaveToPhotos([NSURL URLWithString:opts[0][@"url"]], YES, hud, @"正在保存", r, sz, nil, nil);
+            return;
+        }
         if (opts.count > 1) {
             [hud dismissSilently];
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -514,8 +604,10 @@ static void DYYYHandleData(NSDictionary *data, DYYYHUD *hud) {
               for (NSDictionary *v in opts) {
                   NSString *title = [v[@"level"] length] ? v[@"level"] : @"下载视频";
                   NSString *u = v[@"url"];
+                  NSString *r = resLabel; int64_t sz = sizeBytes;
+                  DYYYMetaFromDict(v, &r, &sz);
                   [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                    DYYYSaveToPhotos([NSURL URLWithString:u], YES, nil, @"正在保存", nil);
+                    DYYYSaveToPhotos([NSURL URLWithString:u], YES, nil, @"正在保存", r, sz, nil, nil);
                   }]];
               }
               [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -534,7 +626,7 @@ static void DYYYHandleData(NSDictionary *data, DYYYHUD *hud) {
         if ([first isKindOfClass:NSString.class]) videoURL = first;
         else if ([first isKindOfClass:NSDictionary.class]) videoURL = first[@"url"];
     }
-    if (videoURL.length) { DYYYSaveToPhotos([NSURL URLWithString:videoURL], YES, hud, @"正在保存", nil); return; }
+    if (videoURL.length) { DYYYSaveToPhotos([NSURL URLWithString:videoURL], YES, hud, @"正在保存", resLabel, sizeBytes, nil, nil); return; }
     NSMutableArray *images = [NSMutableArray array];
     if ([data[@"images"] isKindOfClass:NSArray.class]) [images addObjectsFromArray:data[@"images"]];
     if ([data[@"img"] isKindOfClass:NSArray.class]) [images addObjectsFromArray:data[@"img"]];
@@ -544,7 +636,7 @@ static void DYYYHandleData(NSDictionary *data, DYYYHUD *hud) {
         if (u.length) [urls addObject:u];
     }
     if (urls.count == 0) { [hud finishFailure:@"没有可下载的资源"]; return; }
-    DYYYSaveImages(urls, 0, hud);
+    DYYYSaveImages(urls, 0, hud, nil);
 }
 
 static void DYYYParseAndDownload(NSString *shareLink) {
